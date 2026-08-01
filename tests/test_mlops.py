@@ -118,7 +118,44 @@ def test_serving_api_end_to_end(tmp_path):
 
     app = create_app(registry_root=str(tmp_path / "registry_store"))
     c = TestClient(app)
-    assert c.get("/health").json()["production_version"] == 1
+    assert c.get("/health").json()["status"] == "ok"           # liveness
+    assert c.get("/ready").json()["production_version"] == 1    # readiness
     rows = make_serving_batch(n=3).to_dict("records")
     r = c.post("/predict", json={"rows": rows})
     assert r.status_code == 200 and r.json()["n"] == 3
+    assert r.json()["model_version"] == 1                       # version in response
+
+    # live prediction monitoring is fed by /predict
+    mon = c.get("/monitoring/predictions").json()
+    assert mon["stats"]["count"] == 3
+
+    # metrics endpoint exposes telemetry
+    assert c.get("/metrics").status_code == 200
+
+
+def test_serving_readiness_503_without_production_model(tmp_path):
+    from fastapi.testclient import TestClient
+    from mlops.serving.api import create_app
+    app = create_app(registry_root=str(tmp_path / "empty_registry"))
+    c = TestClient(app)
+    assert c.get("/health").status_code == 200      # process is live
+    assert c.get("/ready").status_code == 503        # but not ready
+
+
+def test_serving_api_key_auth(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from mlops.serving.api import create_app
+    tracker = ExperimentTracker(tmp_path / "mlruns")
+    ds = make_dataset(n=1200, seed=0)
+    TrainingPipeline(tracker).run(ds.X, ds.y, candidates=["logreg"])
+    reg = ModelRegistry(tmp_path / "registry_store")
+    best = tracker.best_run("roc_auc")
+    mv = reg.register("churn", best.run_id, best.artifact_path, best.metrics)
+    reg.transition_stage("churn", mv.version, "Production")
+
+    monkeypatch.setenv("MLOPS_API_KEYS", "secret")
+    c = TestClient(create_app(registry_root=str(tmp_path / "registry_store")))
+    rows = make_serving_batch(n=2).to_dict("records")
+    assert c.post("/predict", json={"rows": rows}).status_code == 401
+    assert c.post("/predict", json={"rows": rows},
+                  headers={"X-API-Key": "secret"}).status_code == 200

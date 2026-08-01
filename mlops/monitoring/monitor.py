@@ -36,4 +36,4 @@ class PredictionMonitor:
         """True if the mean predicted score drifts from the reference."""
         if not self._scores:
             return False
-        return abs(np.mean(self._scores) - self.reference_mean) > shift_threshold
+        return bool(abs(np.mean(self._scores) - self.reference_mean) > shift_threshold)

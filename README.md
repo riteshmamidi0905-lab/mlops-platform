@@ -10,7 +10,7 @@
   <img src="https://img.shields.io/badge/scikit--learn-F7931E?logo=scikitlearn&logoColor=white">
   <img src="https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white">
   <img src="https://img.shields.io/badge/Docker-2496ED?logo=docker&logoColor=white">
-  <img src="https://img.shields.io/badge/tests-10%20passing-brightgreen">
+  <img src="https://img.shields.io/badge/tests-12%20passing-brightgreen">
   <img src="https://img.shields.io/badge/license-MIT-green">
 </p>
 
@@ -39,7 +39,24 @@ train ─► track experiments ─► register best ─► promote to Production
 - **Serving** — a FastAPI service loads the Production model and scores rows via
   `/predict`; the model bundle carries its own scaler + feature view (no skew).
 - **Monitoring** — **PSI** and **KS** per feature detect covariate drift; a
-  prediction monitor **alerts** when the model's score distribution shifts.
+  prediction monitor **alerts** when the model's score distribution shifts. The
+  serving layer feeds it live: every `/predict` logs its scores, so
+  `/monitoring/predictions` shows real served-traffic drift, not just a batch job.
+
+## Production serving
+
+The serving layer is built like a real model server, not a toy endpoint:
+
+- **Liveness vs readiness** — `/health` says the process is up; `/ready` returns
+  `503` until a Production model is actually registered and loadable (the probe
+  a load balancer should gate on).
+- **API-key auth** — set `MLOPS_API_KEYS`; `/predict` then requires `X-API-Key`.
+- **Prometheus metrics** — `/metrics` exposes request rate, latency, rows scored,
+  the **served-score distribution** (drift early-warning), and the live model
+  version; `docker compose up` wires a Prometheus scraper automatically.
+- **Structured logs** — every request logs JSON (method, path, status, latency).
+- **Version in every response** — `/predict` returns the `model_version` that
+  produced the scores, so predictions are traceable back to a registry entry.
 
 ## Results (seeded run)
 
@@ -47,7 +64,7 @@ train ─► track experiments ─► register best ─► promote to Production
 Candidates  : logreg AUC 0.901 · grad_boost 0.887 · random_forest 0.878
 Registered  : churn v1 (logreg) → Production
 Drift check : 5/5 features drift under covariate shift (PSI > 0.2)  → ALERT
-Tests       : 10 passing (incl. serving API end-to-end)
+Tests       : 12 passing (serving API, readiness, auth, live monitoring)
 ```
 
 ## Quickstart
@@ -60,12 +77,17 @@ pip install -e ".[dev]"
 mlops --root workspace train         # train candidates, register + promote best
 mlops --root workspace monitor       # score a drifted batch, report PSI/KS + alert
 mlops --root workspace dashboard --out docs/dashboard.html
-pytest -q                            # 10 passing tests
+pytest -q                            # 12 passing tests
 
-# serve the Production model:
-uvicorn "mlops.serving.api:create_app" --factory --port 8000
+# serve the Production model (health/ready/metrics/predict):
+mlops --root workspace serve --port 8000
 curl -s localhost:8000/predict -H 'content-type: application/json' \
      -d '{"rows":[{"tenure_months":3,"monthly_charges":120,"num_support_tickets":6,"usage_gb":10,"days_since_login":40}]}'
+curl -s localhost:8000/metrics                 # Prometheus telemetry
+curl -s localhost:8000/monitoring/predictions  # live served-score drift
+
+# or the whole thing (train → serve) + Prometheus in Docker:
+docker compose up --build                      # API :8000 · Prometheus :9090
 ```
 
 ## Python API
@@ -94,12 +116,13 @@ mlops/
   features/          transforms · feature store (views shared train↔serve)
   training/          experiment tracker · training pipeline (ModelBundle)
   registry/          model registry with versions + stage promotion
-  serving/           Predictor · FastAPI serving API
+  serving/           Predictor · FastAPI API · observability · auth
   monitoring/        PSI/KS drift detection · prediction monitor
-  cli.py             train · monitor · dashboard
+  cli.py             train · monitor · dashboard · serve
   viz.py             HTML dashboard
-tests/               10 passing tests
-docs/architecture.md · Dockerfile · .github/workflows/ci.yml
+tests/               12 passing tests
+docs/architecture.md · Dockerfile · docker-compose.yml (+ Prometheus)
+deploy/prometheus.yml · .github/workflows/ci.yml
 ```
 
 See **[docs/architecture.md](docs/architecture.md)** for the full design.

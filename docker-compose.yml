@@ -1,0 +1,31 @@
+# Train the model on first boot, then serve it with metrics scraped by Prometheus.
+#   docker compose up --build   →   API on :8000, Prometheus on :9090
+services:
+  serving:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      # Require API keys on /predict in production:
+      # - MLOPS_API_KEYS=key1,key2
+      - MLOPS_ROOT=/app/workspace
+    # Train + promote a Production model, then launch the server.
+    command: >
+      sh -c "python -m mlops.cli --root /app/workspace train &&
+             python -m mlops.cli --root /app/workspace serve --port 8000"
+    volumes:
+      - mlops_workspace:/app/workspace
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:latest
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./deploy/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    depends_on:
+      - serving
+    restart: unless-stopped
+
+volumes:
+  mlops_workspace:

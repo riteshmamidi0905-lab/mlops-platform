@@ -3,6 +3,7 @@
     python -m mlops.cli train        # train candidates, register best, promote
     python -m mlops.cli monitor      # score a batch + drifted batch, report drift
     python -m mlops.cli dashboard    # write an HTML dashboard
+    python -m mlops.cli serve        # serve the Production model over HTTP
 """
 
 from __future__ import annotations
@@ -71,6 +72,15 @@ def cmd_dashboard(args) -> None:
     print("Wrote", out)
 
 
+def cmd_serve(args) -> None:
+    import uvicorn
+    from .serving.api import create_app
+    root = Path(args.root) / "registry_store"
+    app = create_app(registry_root=str(root))
+    print(f"Serving churn model from {root} on {args.host}:{args.port}")
+    uvicorn.run(app, host=args.host, port=args.port)
+
+
 def main(argv=None) -> None:
     p = argparse.ArgumentParser(prog="mlops")
     p.add_argument("--root", default="workspace")
@@ -83,6 +93,10 @@ def main(argv=None) -> None:
     d.add_argument("--drift", type=float, default=1.0)
     d.add_argument("--out", default="docs/dashboard.html")
     d.set_defaults(func=cmd_dashboard)
+    s = sub.add_parser("serve")
+    s.add_argument("--host", default="0.0.0.0")
+    s.add_argument("--port", type=int, default=8000)
+    s.set_defaults(func=cmd_serve)
     args = p.parse_args(argv)
     args.func(args)
 
