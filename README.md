@@ -1,3 +1,5 @@
+> **▶ [Live demo](https://riteshmamidi0905-lab.github.io/demos/mlops-platform.html)** — the interactive monitoring dashboard this project generates.
+
 <h1 align="center">MLOps Platform</h1>
 
 <p align="center">
